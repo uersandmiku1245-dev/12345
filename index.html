@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô Phỏng Đánh Cá 3D</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; user-select: none; }
+        body { overflow: hidden; background: #001e36; color: #fff; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+
+        /* HUD - Giao diện chính */
+        #hud { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; padding: 15px; display: flex; flex-direction: column; justify-content: space-between; }
+        .top-bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; }
+        .panel { background: rgba(10, 25, 47, 0.85); border: 1px solid rgba(100, 200, 255, 0.3); border-radius: 10px; padding: 12px 18px; backdrop-filter: blur(5px); pointer-events: auto; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        
+        .stats-grid { display: grid; grid-template-columns: repeat(2, auto); gap: 8px 20px; font-size: 15px; }
+        .stat-val { font-weight: bold; color: #4deeea; }
+        .money-val { color: #ffd700; font-weight: bold; }
+        
+        .bar-container { width: 140px; height: 10px; background: #1e293b; border-radius: 5px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 5px; }
+        .bar-fill { height: 100%; transition: width 0.2s; }
+        #hp-bar { background: #22c55e; width: 100%; }
+        #cargo-bar { background: #f59e0b; width: 0%; }
+
+        /* Radar / Minimap */
+        #minimap-container { position: relative; width: 150px; height: 150px; border-radius: 50%; overflow: hidden; border: 2px solid #4deeea; background: #041d33; pointer-events: auto; }
+        #minimap { width: 100%; height: 100%; }
+
+        /* Nhiệm vụ */
+        #quest-panel { max-width: 280px; font-size: 14px; }
+        #quest-panel h3 { color: #ffd700; margin-bottom: 5px; font-size: 15px; }
+
+        /* Thanh điều khiển dưới cùng */
+        .bottom-bar { display: flex; justify-content: space-between; align-items: flex-end; }
+        .controls-hint { font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+        .action-buttons { display: flex; gap: 10px; pointer-events: auto; }
+        
+        button { background: linear-gradient(135deg, #0284c7, #0369a1); color: white; border: 1px solid #38bdf8; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 14px; transition: all 0.2s; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        button:hover:not(:disabled) { transform: translateY(-2px); background: linear-gradient(135deg, #0ea5e9, #0284c7); }
+        button:disabled { background: #334155; border-color: #475569; color: #94a3b8; cursor: not-allowed; }
+        button.btn-port { background: linear-gradient(135deg, #d97706, #b45309); border-color: #fbbf24; }
+        button.btn-net { background: linear-gradient(135deg, #059669, #047857); border-color: #34d399; }
+
+        /* Thông báo nổi */
+        #notification { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); border: 1px solid #ffd700; color: #ffd700; padding: 10px 25px; border-radius: 20px; font-weight: bold; font-size: 16px; opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 10; }
+
+        /* Modal Cảng Cá */
+        #port-modal { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 520px; max-width: 95vw; background: #0f172a; border: 2px solid #38bdf8; border-radius: 12px; padding: 20px; z-index: 20; pointer-events: auto; box-shadow: 0 10px 40px rgba(0,0,0,0.8); }
+        #port-modal h2 { color: #38bdf8; border-bottom: 1px solid #1e293b; padding-bottom: 10px; margin-bottom: 15px; display: flex; justify-content: space-between; }
+        .port-section { margin-bottom: 15px; background: #1e293b; padding: 12px; border-radius: 8px; }
+        .port-section h4 { color: #fbbf24; margin-bottom: 8px; }
+        .upgrade-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 14px; }
+        .close-btn { background: #ef4444; border-color: #f87171; padding: 4px 10px; font-size: 12px; }
+    </style>
+    <!-- Nhúng thư viện Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+<div id="notification">Thông báo</div>
+
+<!-- Giao diện HUD -->
+<div id="hud">
+    <div class="top-bar">
+        <!-- Chỉ số tàu -->
+        <div class="panel stats-grid">
+            <div>💰 Tiền: <span id="ui-money" class="money-val">100</span>$</div>
+            <div>📍 Khu vực: <span id="ui-zone" class="stat-val">Vùng Ven Bờ</span></div>
+            <div>❤️ Độ bền: <div class="bar-container"><div id="hp-bar" class="bar-fill"></div></div></div>
+            <div>🐟 Kho cá: <span id="ui-cargo-text" class="stat-val">0/20</span> <div class="bar-container"><div id="cargo-bar" class="bar-fill"></div></div></div>
+        </div>
+
+        <!-- Nhiệm vụ -->
+        <div class="panel" id="quest-panel">
+            <h3>📜 Nhiệm Vụ Hiện Tại</h3>
+            <div id="ui-quest-desc">Đang tải...</div>
+            <div style="margin-top:5px; color:#34d399; font-size:13px;" id="ui-quest-reward"></div>
+        </div>
+
+        <!-- Radar Bản đồ -->
+        <div id="minimap-container" title="Bản đồ biển (Vòng vàng: Cảng, Đốm xanh: Đàn cá)">
+            <canvas id="minimap" width="150" height="150"></canvas>
+        </div>
+    </div>
+
+    <div class="bottom-bar">
+        <div class="panel controls-hint">
+            <b>Điều khiển:</b> [W/S] Ga tiến/lùi • [A/D] Bẻ bánh lái<br>
+            <b>Hành động:</b> [Space] Thả/Kéo lưới • [C] Đổi góc Camera • [M] Bật/Tắt Âm thanh
+        </div>
+        <div class="action-buttons">
+            <button id="btn-sound" onclick="toggleAudio()">🔊 Âm thanh: TẮT</button>
+            <button onclick="switchCamera()">🎥 Góc nhìn: Sau tàu</button>
+            <button id="btn-net" class="btn-net" onclick="triggerFishingNet()">🎣 Thả Lưới [Space]</button>
+            <button id="btn-port" class="btn-port" onclick="openPortModal()" disabled>⚓ Cập Cảng (Lại gần cảng)</button>
+        </div>
+    </div>
+</div>
+
+<!-- Cửa sổ Cảng Cá -->
+<div id="port-modal">
+    <h2>
+        <span>⚓ CẢNG CÁ TRUNG TÂM</span>
+        <button class="close-btn" onclick="closePortModal()">Đóng [ESC]</button>
+    </h2>
+    
+    <div class="port-section">
+        <h4>💰 Bán Cá & Sửa Chữa</h4>
+        <div class="upgrade-row">
+            <span>Cá trong kho: <b id="port-cargo-info">0 kg</b></span>
+            <button onclick="sellAllFish()">Bán tất cả cá</button>
+        </div>
+        <div class="upgrade-row">
+            <span>Tình trạng tàu: <b id="port-hp-info">100%</b></span>
+            <button onclick="repairBoat()">Sửa tàu (<span id="repair-cost">0</span>$)</button>
+        </div>
+    </div>
+
+    <div class="port-section">
+        <h4>🛠️ Xưởng Nâng Cấp Tàu</h4>
+        <div class="upgrade-row">
+            <span>Động cơ (Tốc độ): Cấp <b id="upg-speed-lvl">1</b></span>
+            <button id="btn-upg-speed" onclick="buyUpgrade('speed')">Nâng cấp (150$)</button>
+        </div>
+        <div class="upgrade-row">
+            <span>Khoang chứa cá: Cấp <b id="upg-cargo-lvl">1</b></span>
+            <button id="btn-upg-cargo" onclick="buyUpgrade('cargo')">Nâng cấp (150$)</button>
+        </div>
+        <div class="upgrade-row">
+            <span>Lưới đánh bắt (Phạm vi): Cấp <b id="upg-net-lvl">1</b></span>
+            <button id="btn-upg-net" onclick="buyUpgrade('net')">Nâng cấp (200$)</button>
+        </div>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; font-size:12px; color:#94a3b8;">
+        <span>* Tiến trình tự động lưu khi cập cảng</span>
+        <button style="background:#475569; border-color:#64748b; padding:5px 10px; font-size:12px;" onclick="resetSave()">Xóa dữ liệu chơi lại</button>
+    </div>
+</div>
+
+<script>
+/**
+ * 1. HỆ THỐNG DỮ LIỆU & LƯU TIẾN TRÌNH (LOCALSTORAGE)
+ */
+const DEFAULT_SAVE = {
+    money: 100,
+    hp: 100,
+    maxHp: 100,
+    cargo: [], // Mảng chứa các loại cá đã bắt
+    upgrades: { speed: 1, cargo: 1, net: 1 },
+    questIndex: 0,
+    questProgress: 0
+};
+
+let gameState = JSON.parse(localStorage.getItem('fishing3D_save')) || JSON.parse(JSON.stringify(DEFAULT_SAVE));
+
+const QUESTS = [
+    { desc: "Đánh bắt 5 con cá bất kỳ", target: 5, type: "catch_any", reward: 150 },
+    { desc: "Bán cá kiếm được 300$", target: 300, type: "earn_money", reward: 250 },
+    { desc: "Bắt 3 con Cá Ngừ Đại Dương (Vùng Biển Sâu)", target: 3, type: "catch_tuna", reward: 500 },
+    { desc: "Nâng cấp Động cơ lên Cấp 3", target: 3, type: "upg_speed", reward: 600 },
+    { desc: "Bắt 2 con Cá Mập/Cá Kiếm (Vùng Vực Thẳm)", target: 2, type: "catch_rare", reward: 1500 }
+];
+
+const FISH_TYPES = [
+    { id: 'sardine', name: 'Cá Trích', price: 15, color: 0x94a3b8, size: 0.6, zone: 0 },
+    { id: 'mackerel', name: 'Cá Thu', price: 35, color: 0x38bdf8, size: 0.9, zone: 1 },
+    { id: 'tuna', name: 'Cá Ngừ', price: 80, color: 0x2563eb, size: 1.3, zone: 2 },
+    { id: 'swordfish', name: 'Cá Kiếm Hoàng Kim', price: 200, color: 0xf59e0b, size: 1.8, zone: 3 }
+];
+
+function saveGame() {
+    localStorage.setItem('fishing3D_save', JSON.stringify(gameState));
+}
+
+function resetSave() {
+    if(confirm("Bạn có chắc muốn xóa toàn bộ tiến trình và chơi lại từ đầu?")) {
+        localStorage.removeItem('fishing3D_save');
+        location.reload();
+    }
+}
+
+/**
+ * 2. HỆ THỐNG ÂM THANH TỔNG HỢP (WEB AUDIO API)
+ */
+let audioCtx = null;
+let isAudioOn = false;
+let engineOsc = null;
+let engineGain = null;
+
+function toggleAudio() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        setupAmbientSound();
+    }
+    isAudioOn = !isAudioOn;
+    if (isAudioOn) {
+        audioCtx.resume();
+        document.getElementById('btn-sound').innerText = "🔊 Âm thanh: BẬT";
+    } else {
+        audioCtx.suspend();
+        document.getElementById('btn-sound').innerText = "🔇 Âm thanh: TẮT";
+    }
+}
+
+function setupAmbientSound() {
+    // Tiếng động cơ tàu (Sóng răng cưa tần số thấp)
+    engineOsc = audioCtx.createOscillator();
+    engineGain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.value = 35;
+    filter.type = 'lowpass';
+    filter.frequency.value = 120;
+    engineGain.gain.value = 0.05;
+
+    engineOsc.connect(filter);
+    filter.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+    engineOsc.start();
+
+    // Tiếng sóng biển (White noise lọc thông thấp)
+    const bufferSize = 2 * audioCtx.sampleRate;
+    const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
+
+    const whiteNoise = audioCtx.createBufferSource();
+    whiteNoise.buffer = noiseBuffer;
+    whiteNoise.loop = true;
+
+    const waveFilter = audioCtx.createBiquadFilter();
+    waveFilter.type = 'lowpass';
+    waveFilter.frequency.value = 300;
+
+    const waveGain = audioCtx.createGain();
+    waveGain.gain.value = 0.04;
+
+    whiteNoise.connect(waveFilter);
+    waveFilter.connect(waveGain);
+    waveGain.connect(audioCtx.destination);
+    whiteNoise.start();
+}
+
+function playSoundEffect(type) {
+    if (!isAudioOn || !audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    const now = audioCtx.currentTime;
+    if (type === 'catch') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(400, now);
+        osc.frequency.exponentialRampToValueAtTime(800, now + 0.2);
+        gain.gain.setValueAtTime(0.15, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+        osc.start(now);
+        osc.stop(now + 0.2);
+    } else if (type === 'coin') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(900, now);
+        osc.frequency.setValueAtTime(1200, now + 0.08);
+        gain.gain.setValueAtTime(0.15, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+        osc.start(now);
+        osc.stop(now + 0.3);
+    }
+}
+
+/**
+ * 3. KHỞI TẠO CẢNH 3D, ÁNH SÁNG & BẦU TRỜI
+ */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7dd3fc);
+scene.fog = new THREE.FogExp2(0x7dd3fc, 0.0022);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+// Ánh sáng mặt trời & phản chiếu
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x0284c7, 0.7);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.1);
+dirLight.position.set(100, 150, 80);
+dirLight.castShadow = true;
+scene.add(dirLight);
+
+/**
+ * 4. BIỂN 3D CÓ SÓNG & PHẢN CHIẾU ÁNH SÁNG
+ */
+const seaGeo = new THREE.PlaneGeometry(1600, 1600, 96, 96);
+seaGeo.rotateX(-Math.PI / 2);
+const seaMat = new THREE.MeshPhongMaterial({
+    color: 0x0369a1,
+    emissive: 0x082f49,
+    specular: 0xe0f2fe,
+    shininess: 90,
+    flatShading: true
+});
+const seaMesh = new THREE.Mesh(seaGeo,
